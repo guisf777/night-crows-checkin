@@ -52,6 +52,15 @@ const score=m=>closed().filter(e=>submissions.some(s=>s.checkin_id===e.id&&s.use
 const total=()=>closed().reduce((n,e)=>n+e.weight,0);
 const percent=m=>closed().length?score(m)/closed().length*100:0;
 const pct=m=>percent(m).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%';
+const ranked=()=>members.filter(m=>m.approved).sort((a,b)=>score(b)-score(a));
+const csvCell=v=>{let t=String(v??'');if(/^[\s]*[=+\-@]|^[\t\r\n]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};
+function exportRanking(){
+if(!isAdmin())return;
+const week=weekKey(Date.now()), sessions=closed().length, possible=total();
+const rows=[['Posição','Jogador','Pontos obtidos','Pontos disponíveis','Sessões da semana','Participação (%)','M.E.','Semana (início)'],...ranked().map((m,i)=>[i+1,m.display_name,score(m),possible,sessions,pct(m),percent(m)>=60?'Atingiu a meta':'Abaixo da meta',week])];
+const csv='\uFEFF'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n');
+const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));const a=document.createElement('a');a.href=url;a.download='ranking-night-crows-'+week+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 function render(){
 const tabs=['Painel','Presenças','Bosses','Membros'];if(isAdmin())tabs.push('Ranking','Administração');if(!tabs.includes(page))page='Painel';
 root.innerHTML='<div class="app"><aside><div class="brand">✦ Night Crows</div><p>Guild check-in</p><nav>'+tabs.map(t=>'<button data-page="'+t+'" class="'+(page===t?'active':'')+'">'+t+'</button>').join('')+'</nav><hr style="border:0;border-top:1px solid #354055;margin-top:24px"><p>'+esc(profile.display_name)+'</p><small>'+(isAdmin()?'Administrador':'Membro')+'</small><div style="margin-top:12px">'+button('logout','Sair')+'</div></aside><main><div id="content"></div></main></div>';
@@ -68,7 +77,7 @@ content+=events.length?events.map(e=>{const sub=submissions.find(s=>s.checkin_id
 }
 if(page==='Bosses')content=heading('Bosses','Pesos configuráveis. Eventos antigos preservam o peso original.',admin?button('boss','+ Adicionar boss','','primary'):'')+panel('Lista de bosses',table(['Nome','Horário','Peso','Status','Ações'],bosses.map(b=>[esc(b.name),esc(b.time_label||'—'),b.weight+' pontos',b.active?'Ativo':'Inativo',admin?button('boss','Editar',b.id):'—'])));
 if(page==='Membros')content=heading('Membros','Jogadores cadastrados na guilda.')+panel('Jogadores',table(['Personagem','Cargo','Acesso'],members.filter(m=>m.approved||admin).map(m=>[esc(m.display_name),esc(m.role),m.approved?'Liberado':'Pendente'])));
-if(page==='Ranking'&&admin)content=heading('Ranking','Pontos aprovados divididos pela quantidade de sessões da semana × 100.')+panel('Participação',table(['Posição','Jogador','Pontos','Presença'],members.filter(m=>m.approved).sort((a,b)=>score(b)-score(a)).map((m,i)=>[i+1,esc(m.display_name),score(m)+' / '+total(),pct(m)])));
+if(page==='Ranking'&&admin)content=heading('Ranking','Pontos aprovados divididos pela quantidade de sessões da semana × 100.',button('exportRanking','Exportar planilha (CSV)','','primary'))+panel('Participação',table(['Posição','Jogador','Pontos','Presença'],ranked().map((m,i)=>[i+1,esc(m.display_name),score(m)+' / '+total(),pct(m)])));
 if(page==='Administração'&&admin)content=heading('Administração','Aprove membros e gerencie os acessos.')+panel('Contas aguardando aprovação',table(['Personagem','Criado em','Ações'],members.filter(m=>m.access_state==='pending').map(m=>[esc(m.display_name),date(m.created_at),button('allow','Aprovar cadastro',m.id)+button('rejectMember','Recusar cadastro',m.id,'danger')])))+panel('Membros e cargos',table(['Jogador','Cargo','Ações'],members.filter(m=>m.approved).map(m=>[esc(m.display_name),esc(m.role),m.id===user.id?'Sua conta':button('role',m.role==='admin'?'Tornar membro':'Tornar admin',m.id)+button('removeMember','Excluir acesso',m.id,'danger')])))+panel('Cadastros recusados e removidos',table(['Jogador','Status','Ações'],members.filter(m=>['rejected','removed'].includes(m.access_state)).map(m=>[esc(m.display_name),m.access_state==='rejected'?'Recusado':'Removido',button('allow','Reativar acesso',m.id)])))+panel('Gestão de bosses','Os administradores podem editar os pontos pelo menu Bosses.');
 document.querySelector('#content').innerHTML=content;
 }
@@ -87,6 +96,7 @@ try{
 if(action==='cancel'){closeDialog();return}
 if(['login','signup','reset'].includes(action)){authUI(action);return}
 if(action==='retry'){await load();return}
+if(action==='exportRanking'&&isAdmin()){exportRanking();return}
 if(action==='logout'){await sb.auth.signOut();user=null;profile=null;authUI();return}
 if(action==='boss'&&isAdmin()){
 const b=bosses.find(x=>x.id===val);
