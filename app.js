@@ -23,7 +23,8 @@ sb=window.supabase.createClient(SB_URL,SB_KEY);
 const {data:{session}}=await sb.auth.getSession();user=session?.user||null;
 sb.auth.onAuthStateChange((event,s)=>{const next=s?.user||null;if(event==='PASSWORD_RECOVERY'){setTimeout(()=>modal('Definir nova senha',field('Nova senha','password','password','','minlength="6"'),async f=>{const res=await sb.auth.updateUser({password:String(f.get('password'))});if(res.error)throw res.error}),0)}if(next?.id!==user?.id){user=next;setTimeout(()=>load().catch(error),0)}});
 await load();
-setInterval(()=>{if(user&&!dlg.open)load(true).catch(console.error)},30000);
+setInterval(()=>{if(user&&!dlg.open)load(true).catch(console.error)},5000);
+setInterval(updateCountdowns,1000);
 }
 function authUI(mode='login',message=''){
 root.innerHTML='<div class="auth-page"><div class="auth-card"><div class="brand">✦ Night Crows</div><p>Sistema de presenças da guilda</p><h1>'+(mode==='signup'?'Criar conta':mode==='reset'?'Recuperar senha':'Entrar')+'</h1><p>Use seu e-mail para acessar.</p><form id="authForm">'+(mode==='signup'?field('Nome do personagem','display_name'):'')+field('E-mail','email','email')+(mode!=='reset'?field('Senha','password','password','','minlength="6"'):'')+'<button class="primary">'+(mode==='signup'?'Cadastrar':mode==='reset'?'Enviar link':'Entrar')+'</button><div class="'+(message?'ok':'')+'" id="authMsg">'+esc(message)+'</div></form><div class="row" style="margin-top:16px">'+button('login','Entrar')+button('signup','Criar cadastro')+button('reset','Esqueci minha senha')+'</div></div></div>';
@@ -39,10 +40,7 @@ if(!profile.approved){root.innerHTML='<div class="auth-page"><div class="auth-ca
 const [b,m,c,s]=await Promise.all([sb.from('bosses').select('*').order('name'),sb.from('profiles').select('id,display_name,role,approved,created_at,access_state').order('created_at'),sb.from('checkins').select('*').order('opened_at',{ascending:false}).limit(100),sb.from('submissions').select('*').order('submitted_at',{ascending:false}).limit(500)]);
 for(const q of [b,m,c,s])if(q.error)throw q.error;
 bosses=b.data;members=m.data;events=c.data;submissions=s.data;render();
-if(!isAdmin()&&!dlg.open){
-const next=events.find(e=>!e.closed&&new Date(e.closes_at)>new Date()&&!submissions.some(a=>a.checkin_id===e.id&&a.user_id===user.id)&&sessionStorage.getItem('nc-event-prompt-'+e.id)!=='shown');
-if(next){sessionStorage.setItem('nc-event-prompt-'+next.id,'shown');page='Presenças';render();setTimeout(()=>document.querySelector('button[data-action="send"][data-value="'+next.id+'"]')?.click(),0)}
-}
+
 }catch(e){if(!silent)root.innerHTML='<div class="auth-page"><div class="auth-card"><h2>Não foi possível carregar</h2><p class="error">'+esc(e.message)+'</p>'+button('retry','Tentar novamente')+'</div></div>';else console.error(e)}
 finally{refreshing=false}
 }
@@ -61,6 +59,9 @@ const rows=[['Posição','Jogador','Pontos obtidos','Pontos disponíveis','Sess�
 const csv='\uFEFF'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n');
 const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));const a=document.createElement('a');a.href=url;a.download='ranking-night-crows-'+week+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+function remaining(v,now=Date.now()){const n=Math.max(0,Math.ceil((new Date(v).getTime()-now)/1000));return [Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(x=>String(x).padStart(2,'0')).join(':')}
+function checkinNotices(){return events.filter(e=>!e.closed&&new Date(e.closes_at)>Date.now()).map(e=>{const sub=submissions.find(s=>s.checkin_id===e.id&&s.user_id===user.id);return '<section class="panel" data-checkin-notice style="border:1px solid #437e60;background:#142a23;margin-bottom:12px;padding:18px"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap"><div><small style="color:#8bd9ad">● Check-in aberto</small><h2 style="margin:6px 0">'+esc(e.boss_name)+'</h2><p style="margin:0">'+esc(e.weight)+' pontos · Encerra em <strong style="font-variant-numeric:tabular-nums" data-countdown="'+esc(e.closes_at)+'">'+remaining(e.closes_at)+'</strong></p></div><div data-checkin-actions>'+(sub?'<span class="pill">'+esc(status(sub.status))+'</span>':button('send','Enviar print',e.id,'primary'))+'</div></div></section>'}).join('')}
+function updateCountdowns(){document.querySelectorAll('[data-countdown]').forEach(el=>{const expired=new Date(el.dataset.countdown).getTime()<=Date.now();el.textContent=expired?'Encerrado':remaining(el.dataset.countdown);if(expired){const notice=el.closest('[data-checkin-notice]');const btn=notice?.querySelector('[data-action="send"]');if(btn)btn.disabled=true;}})}
 function render(){
 const tabs=['Painel','Presenças','Bosses','Membros'];if(isAdmin())tabs.push('Ranking','Administração');if(!tabs.includes(page))page='Painel';
 root.innerHTML='<div class="app"><aside><div class="brand">✦ Night Crows</div><p>Guild check-in</p><nav>'+tabs.map(t=>'<button data-page="'+t+'" class="'+(page===t?'active':'')+'">'+t+'</button>').join('')+'</nav><hr style="border:0;border-top:1px solid #354055;margin-top:24px"><p>'+esc(profile.display_name)+'</p><small>'+(isAdmin()?'Administrador':'Membro')+'</small><div style="margin-top:12px">'+button('logout','Sair')+'</div></aside><main><div id="content"></div></main></div>';
@@ -68,7 +69,7 @@ let content='',admin=isAdmin();
 if(page==='Painel'){
 const mine=submissions.filter(s=>s.user_id===user.id&&closed().some(e=>e.id===s.checkin_id));
 const personal=panel('Minha participação','<p>Somente você e os administradores podem consultar seu desempenho. Semana atual: segunda a domingo, horário de Brasília. Pontos aprovados ÷ sessões da semana × 100.</p><div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr))">'+[['Minha presença',closed().length?pct(profile):'—'],['Meus pontos',score(profile)+' / '+total()],['Presenças aprovadas',mine.filter(s=>s.status==='approved').length],['Presenças pendentes',mine.filter(s=>s.status==='pending').length],['Sessões da semana',closed().length],['M.E.',percent(profile)>=60?'Atingiu a meta':'Abaixo da meta']].map(([k,v])=>'<div style="background:#202632;border:1px solid var(--line);border-radius:10px;padding:16px">'+k+'<strong>'+v+'</strong></div>').join('')+'</div>');
-content=heading('Painel de bosses','Confira os próximos eventos e seus pesos.',admin?button('open','+ Abrir check-in','','primary'):'')+'<div class="stats">'+[['Bosses',bosses.filter(x=>x.active).length],['Membros',members.filter(x=>x.approved).length],['Check-ins abertos',events.filter(e=>!e.closed&&new Date(e.closes_at)>new Date()).length]].map(([k,v])=>'<div class="panel">'+k+'<strong>'+v+'</strong></div>').join('')+'</div>'+personal+panel('Próximos bosses',table(['Boss','Horário','Peso'],bosses.filter(x=>x.active).map(b=>[esc(b.name),esc(b.time_label||'—'),b.weight+' pontos'])));
+content=heading('Painel de bosses','Confira os próximos eventos e seus pesos.',admin?button('open','+ Abrir check-in','','primary'):'')+checkinNotices()+'<div class="stats">'+[['Bosses',bosses.filter(x=>x.active).length],['Membros',members.filter(x=>x.approved).length],['Check-ins abertos',events.filter(e=>!e.closed&&new Date(e.closes_at)>new Date()).length]].map(([k,v])=>'<div class="panel">'+k+'<strong>'+v+'</strong></div>').join('')+'</div>'+personal+panel('Próximos bosses',table(['Boss','Horário','Peso'],bosses.filter(x=>x.active).map(b=>[esc(b.name),esc(b.time_label||'—'),b.weight+' pontos'])));
 }
 if(page==='Presenças'){
 const open=events.filter(e=>!e.closed&&new Date(e.closes_at)>new Date());
