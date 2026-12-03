@@ -4,6 +4,8 @@ const SB_URL='https://iyruntclrswoqzmctany.supabase.co';
 const SB_KEY='sb_publishable_O8CHxnkT8dDrEtmTAkZ1tw_V9uq1MBF';
 const root=document.querySelector('#root'),dlg=document.querySelector('#dialog'),dialogContent=document.querySelector('#dialogContent');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let weeklyGoal=60;
+const goalLabel=()=>weeklyGoal.toLocaleString('pt-BR')+'%';
 let sb,user=null,profile=null,bosses=[],members=[],events=[],submissions=[],page='Painel',selectedFile=null,previewUrl=null,refreshing=false;
 const id=()=>crypto.randomUUID();
 const error=e=>{console.error(e);alert(e?.message||String(e));};
@@ -41,9 +43,9 @@ if(!user){profile=null;authUI();return}
 const p=await sb.from('profiles').select('*').eq('id',user.id).maybeSingle();if(p.error)throw p.error;profile=p.data;
 if(!profile){root.innerHTML='<div class="auth-page"><div class="auth-card"><h2>Preparando cadastro</h2><p>Atualize a página caso esta mensagem persista.</p>'+button('retry','Tentar novamente')+'</div></div>';return}
 if(!profile.approved){root.innerHTML='<div class="auth-page"><div class="auth-card"><div class="brand">✦ Night Crows</div><h1>'+({rejected:'Cadastro recusado',removed:'Acesso removido'}[profile.access_state]||'Cadastro pendente')+'</h1><p>Olá, '+esc(profile.display_name)+'. '+(profile.access_state==='removed'||profile.access_state==='rejected'?'Seu acesso não está liberado. Entre em contato com a administração.':'Um administrador precisa aprovar seu acesso.')+'</p><div class="row">'+button('retry','Atualizar status')+button('logout','Sair')+'</div></div></div>';return}
-const [b,m,c,s]=await Promise.all([sb.from('bosses').select('*').order('name'),sb.from('profiles').select('id,display_name,role,approved,created_at,access_state,server_name,character_class,character_level,damage,defense,accuracy,power,ascension').order('created_at'),sb.from('checkins').select('*').order('opened_at',{ascending:false}).limit(100),sb.from('submissions').select('*').order('submitted_at',{ascending:false}).limit(500)]);
-for(const q of [b,m,c,s])if(q.error)throw q.error;
-bosses=b.data;members=m.data;events=c.data;submissions=s.data;render();
+const [g,b,m,c,s]=await Promise.all([sb.from('guild_settings').select('weekly_goal').eq('id',1).single(),sb.from('bosses').select('*').order('name'),sb.from('profiles').select('id,display_name,role,approved,created_at,access_state,server_name,character_class,character_level,damage,defense,accuracy,power,ascension').order('created_at'),sb.from('checkins').select('*').order('opened_at',{ascending:false}).limit(100),sb.from('submissions').select('*').order('submitted_at',{ascending:false}).limit(500)]);
+for(const q of [b,m,c,s,g])if(q.error)throw q.error;
+weeklyGoal=Number(g.data.weekly_goal);bosses=b.data;members=m.data;events=c.data;submissions=s.data;render();
 
 }catch(e){if(!silent)root.innerHTML='<div class="auth-page"><div class="auth-card"><h2>Não foi possível carregar</h2><p class="error">'+esc(e.message)+'</p>'+button('retry','Tentar novamente')+'</div></div>';else console.error(e)}
 finally{refreshing=false}
@@ -54,13 +56,13 @@ const score=m=>closed().filter(e=>submissions.some(s=>s.checkin_id===e.id&&s.use
 const total=()=>closed().reduce((n,e)=>n+e.weight,0);
 const percent=m=>closed().length?score(m)/closed().length*100:0;
 const pct=m=>percent(m).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%';
-const goalStatus=m=>percent(m)>=60?'Bateu a meta':'Abaixo da meta';
+const goalStatus=m=>percent(m)>=weeklyGoal?'Bateu a meta':'Abaixo da meta';
 const ranked=()=>members.filter(m=>m.approved).sort((a,b)=>score(b)-score(a));
 const csvCell=v=>{let t=String(v??'');if(/^[\s]*[=+\-@]|^[\t\r\n]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};
 function exportRanking(){
 if(!isAdmin())return;
 const week=weekKey(Date.now()), sessions=closed().length, possible=total();
-const rows=[['Posição','Jogador','Pontos obtidos','Pontos disponíveis','Sessões da semana','Participação (%)','Meta semanal','Semana (início)'],...ranked().map((m,i)=>[i+1,m.display_name,score(m),possible,sessions,pct(m),goalStatus(m),week])];
+const rows=[['Posição','Jogador','Pontos obtidos','Pontos disponíveis','Sessões da semana','Participação (%)','Meta semanal','Meta exigida (%)','Semana (início)'],...ranked().map((m,i)=>[i+1,m.display_name,score(m),possible,sessions,pct(m),goalStatus(m),goalLabel(),week])];
 const csv='\uFEFF'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n');
 const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));const a=document.createElement('a');a.href=url;a.download='ranking-night-crows-'+week+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
@@ -73,7 +75,7 @@ root.innerHTML='<div class="app"><aside><div class="brand">✦ Night Crows</div>
 let content='',admin=isAdmin();
 if(page==='Painel'){
 const mine=submissions.filter(s=>s.user_id===user.id&&closed().some(e=>e.id===s.checkin_id));
-const personal=panel('Minha participação','<p>Somente você e os administradores podem consultar seu desempenho. Semana atual: segunda a domingo, horário de Brasília. Pontos aprovados ÷ sessões da semana × 100.</p><div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr))">'+[['Minha presença',closed().length?pct(profile):'—'],['Meus pontos',score(profile)+' / '+total()],['Presenças aprovadas',mine.filter(s=>s.status==='approved').length],['Presenças pendentes',mine.filter(s=>s.status==='pending').length],['Sessões da semana',closed().length],['M.E.',percent(profile)>=60?'Atingiu a meta':'Abaixo da meta']].map(([k,v])=>'<div style="background:#202632;border:1px solid var(--line);border-radius:10px;padding:16px">'+k+'<strong>'+v+'</strong></div>').join('')+'</div>');
+const personal=panel('Minha participação','<p>Somente você e os administradores podem consultar seu desempenho. Semana atual: segunda a domingo, horário de Brasília. Pontos aprovados ÷ sessões da semana × 100. Meta atual: '+goalLabel()+'.</p><div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr))">'+[['Minha presença',closed().length?pct(profile):'—'],['Meus pontos',score(profile)+' / '+total()],['Presenças aprovadas',mine.filter(s=>s.status==='approved').length],['Presenças pendentes',mine.filter(s=>s.status==='pending').length],['Sessões da semana',closed().length],['M.E.',percent(profile)>=weeklyGoal?'Atingiu a meta':'Abaixo da meta']].map(([k,v])=>'<div style="background:#202632;border:1px solid var(--line);border-radius:10px;padding:16px">'+k+'<strong>'+v+'</strong></div>').join('')+'</div>');
 content=heading('Painel de bosses','Acompanhe sua participação e seus check-ins.',admin?button('open','+ Abrir check-in','','primary'):'')+checkinNotices()+'<div class="stats">'+[['Bosses',bosses.filter(x=>x.active).length],['Membros',members.filter(x=>x.approved).length],['Check-ins abertos',events.filter(e=>!e.closed&&new Date(e.closes_at)>new Date()).length]].map(([k,v])=>'<div class="panel">'+k+'<strong>'+v+'</strong></div>').join('')+'</div>'+personal+panel('Minhas presenças',personalHistory());
 }
 if(page==='Presenças'){
@@ -83,8 +85,8 @@ content+=events.length?events.map(e=>{const sub=submissions.find(s=>s.checkin_id
 }
 if(page==='Bosses')content=heading('Bosses','Pesos configuráveis. Eventos antigos preservam o peso original.',admin?button('boss','+ Adicionar boss','','primary'):'')+panel('Lista de bosses',table(['Nome','Horário','Peso','Status','Ações'],bosses.map(b=>[esc(b.name),esc(b.time_label||'—'),b.weight+' pontos',b.active?'Ativo':'Inativo',admin?button('boss','Editar',b.id):'—'])));
 if(page==='Membros')content=heading('Membros','Atributos dos personagens da guilda.',button('editCharacter','Editar meu personagem','','primary'))+panel('Jogadores',table(['Nickname','Servidor','Classe','Level','Dano','Defesa','Acerto','Power','Ascensão','Cargo',...(admin?['Ações']:[])],members.filter(m=>m.approved).sort((a,b)=>a.display_name.localeCompare(b.display_name)).map(m=>[esc(m.display_name),...characterFields.map(([label,key,type])=>m[key]==null||m[key]===''?'—':esc(type?Number(m[key]).toLocaleString('pt-BR'):m[key])),esc(m.ascension||'—'),esc(m.role==='admin'?'Administrador':'Membro'),...(admin?[button('editCharacter','Editar',m.id)]:[])])));
-if(page==='Ranking'&&admin)content=heading('Ranking','Pontos aprovados divididos pela quantidade de sessões da semana × 100.',button('exportRanking','Exportar planilha (CSV)','','primary'))+panel('Participação',table(['Posição','Jogador','Pontos','Presença','Meta semanal'],ranked().map((m,i)=>[i+1,esc(m.display_name),score(m)+' / '+total(),pct(m),'<span class="pill" style="color:'+(percent(m)>=60?'#8bd9ad':'#ff9b9b')+'">'+goalStatus(m)+'</span>'])));
-if(page==='Administração'&&admin)content=heading('Administração','Aprove membros e gerencie os acessos.')+panel('Contas aguardando aprovação',table(['Personagem','Criado em','Ações'],members.filter(m=>m.access_state==='pending').map(m=>[esc(m.display_name),date(m.created_at),button('allow','Aprovar cadastro',m.id)+button('rejectMember','Recusar cadastro',m.id,'danger')])))+panel('Membros e cargos',table(['Jogador','Cargo','Ações'],members.filter(m=>m.approved).map(m=>[esc(m.display_name),esc(m.role),m.id===user.id?'Sua conta':button('role',m.role==='admin'?'Tornar membro':'Tornar admin',m.id)+button('removeMember','Excluir acesso',m.id,'danger')])))+panel('Cadastros recusados e removidos',table(['Jogador','Status','Ações'],members.filter(m=>['rejected','removed'].includes(m.access_state)).map(m=>[esc(m.display_name),m.access_state==='rejected'?'Recusado':'Removido',button('allow','Reativar acesso',m.id)])))+panel('Gestão de bosses','Os administradores podem editar os pontos pelo menu Bosses.');
+if(page==='Ranking'&&admin)content=heading('Ranking','Pontos aprovados divididos pela quantidade de sessões da semana × 100. Meta atual: '+goalLabel()+'.',button('exportRanking','Exportar planilha (CSV)','','primary'))+panel('Participação',table(['Posição','Jogador','Pontos','Presença','Meta semanal'],ranked().map((m,i)=>[i+1,esc(m.display_name),score(m)+' / '+total(),pct(m),'<span class="pill" style="color:'+(percent(m)>=weeklyGoal?'#8bd9ad':'#ff9b9b')+'">'+goalStatus(m)+'</span>'])));
+if(page==='Administração'&&admin)content=heading('Administração','Aprove membros e gerencie os acessos.')+panel('Meta semanal de participação','<p>Meta atual: <strong>'+goalLabel()+'</strong></p><p>Define o percentual mínimo para atingir a meta da semana.</p>'+button('editGoal','Alterar meta','','primary'))+panel('Contas aguardando aprovação',table(['Personagem','Criado em','Ações'],members.filter(m=>m.access_state==='pending').map(m=>[esc(m.display_name),date(m.created_at),button('allow','Aprovar cadastro',m.id)+button('rejectMember','Recusar cadastro',m.id,'danger')])))+panel('Membros e cargos',table(['Jogador','Cargo','Ações'],members.filter(m=>m.approved).map(m=>[esc(m.display_name),esc(m.role),m.id===user.id?'Sua conta':button('role',m.role==='admin'?'Tornar membro':'Tornar admin',m.id)+button('removeMember','Excluir acesso',m.id,'danger')])))+panel('Cadastros recusados e removidos',table(['Jogador','Status','Ações'],members.filter(m=>['rejected','removed'].includes(m.access_state)).map(m=>[esc(m.display_name),m.access_state==='rejected'?'Recusado':'Removido',button('allow','Reativar acesso',m.id)])))+panel('Gestão de bosses','Os administradores podem editar os pontos pelo menu Bosses.');
 document.querySelector('#content').innerHTML=content;
 }
 function personalHistory(){
@@ -108,6 +110,7 @@ if(action==='cancel'){closeDialog();return}
 if(['login','signup','reset'].includes(action)){authUI(action);return}
 if(action==='retry'){await load();return}
 if(action==='editCharacter'&&profile?.approved){const m=val&&isAdmin()?members.find(x=>x.id===val):profile;if(!m)return;modal('Editar personagem — '+m.display_name,characterForm(m),async f=>{const q=await sb.from('profiles').update(characterData(f)).eq('id',m.id).select('id').single();if(q.error)throw q.error});return}
+if(action==='editGoal'&&isAdmin()){modal('Alterar meta semanal',field('Meta de participação (%)','goal','number',weeklyGoal,'min="0.01" max="99999.99" step="0.01"'),async f=>{const v=Number(f.get('goal'));if(!Number.isFinite(v)||v<0.01||v>99999.99)throw Error('Informe uma meta válida.');const q=await sb.from('guild_settings').update({weekly_goal:v}).eq('id',1).select('weekly_goal').single();if(q.error)throw q.error;weeklyGoal=Number(q.data.weekly_goal)});return}
 if(action==='exportRanking'&&isAdmin()){exportRanking();return}
 if(action==='logout'){await sb.auth.signOut();user=null;profile=null;authUI();return}
 if(action==='boss'&&isAdmin()){
