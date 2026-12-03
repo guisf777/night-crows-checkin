@@ -21,7 +21,7 @@ async function init(){
 if(!window.supabase?.createClient){root.innerHTML='<div class="auth-page"><div class="auth-card">Falha ao carregar a biblioteca. Atualize a página.</div></div>';return}
 sb=window.supabase.createClient(SB_URL,SB_KEY);
 const {data:{session}}=await sb.auth.getSession();user=session?.user||null;
-sb.auth.onAuthStateChange((_event,s)=>{const next=s?.user||null;if(next?.id!==user?.id){user=next;setTimeout(()=>load().catch(error),0)}});
+sb.auth.onAuthStateChange((event,s)=>{const next=s?.user||null;if(event==='PASSWORD_RECOVERY'){setTimeout(()=>modal('Definir nova senha',field('Nova senha','password','password','','minlength="6"'),async f=>{const res=await sb.auth.updateUser({password:String(f.get('password'))});if(res.error)throw res.error}),0)}if(next?.id!==user?.id){user=next;setTimeout(()=>load().catch(error),0)}});
 await load();
 setInterval(()=>{if(user&&profile?.approved&&!dlg.open)load(true).catch(console.error)},30000);
 }
@@ -39,6 +39,10 @@ if(!profile.approved){root.innerHTML='<div class="auth-page"><div class="auth-ca
 const [b,m,c,s]=await Promise.all([sb.from('bosses').select('*').order('name'),sb.from('profiles').select('id,display_name,role,approved,created_at').order('created_at'),sb.from('checkins').select('*').order('opened_at',{ascending:false}).limit(100),sb.from('submissions').select('*').order('submitted_at',{ascending:false}).limit(500)]);
 for(const q of [b,m,c,s])if(q.error)throw q.error;
 bosses=b.data;members=m.data;events=c.data;submissions=s.data;render();
+if(!isAdmin()&&!dlg.open){
+const next=events.find(e=>!e.closed&&new Date(e.closes_at)>new Date()&&!submissions.some(a=>a.checkin_id===e.id&&a.user_id===user.id)&&sessionStorage.getItem('nc-event-prompt-'+e.id)!=='shown');
+if(next){sessionStorage.setItem('nc-event-prompt-'+next.id,'shown');page='Presenças';render();setTimeout(()=>document.querySelector('button[data-action="send"][data-value="'+next.id+'"]')?.click(),0)}
+}
 }catch(e){if(!silent)root.innerHTML='<div class="auth-page"><div class="auth-card"><h2>Não foi possível carregar</h2><p class="error">'+esc(e.message)+'</p>'+button('retry','Tentar novamente')+'</div></div>';else console.error(e)}
 finally{refreshing=false}
 }
